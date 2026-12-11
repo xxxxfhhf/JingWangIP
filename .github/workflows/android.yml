@@ -1,28 +1,33 @@
 name: Android debug APK
 on:
   push:
-  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - name: Ensure Android SDK packages
-        run: |
-          sdkmanager --list_installed
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
       - run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Prepare APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk JingWangIP-v0.1.0.apk
       - uses: actions/upload-artifact@v4
         with:
           name: JingWangIP-debug-0.1.0
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: JingWangIP-v0.1.0.apk
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v0.1.0-build-${GITHUB_RUN_NUMBER}" JingWangIP-v0.1.0.apk --target "$GITHUB_SHA" --title "净网 IP v0.1.0 测试版" --notes "Debug APK; not a production signing key. Device testing pending." --prerelease
