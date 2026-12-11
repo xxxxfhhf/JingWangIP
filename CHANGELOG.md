@@ -12,3 +12,7 @@
 - 根因：setup-android@v3 调用 sdkmanager tools，旧 SDK 包已不可用（run 48713886012）。
 - 方案：使用 Ubuntu runner 预装 Android SDK，直接检查并安装 platform 35、build-tools 35.0.0；保留单元测试及 APK artifact。
 - 验证：首次失败日志已核实；修复后的 CI 结果待确认。
+
+### CI 二次修复
+- run 48823679772: sdkmanager 未加入 PATH，退出码 127，仍未执行源码编译。
+- 改用 setup-android 显式 packages 参数，避免默认 obsolete tools 包，同时配置成功后发布具名 APK。修复效果待构建验证。
