@@ -1,15 +1,17 @@
-name: Android debug APK
+name: Android build and checks
 on:
   push:
-    branches: [main]
+    branches: [main, 'rewrite/**']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -20,14 +22,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle --no-daemon testDebugUnitTest assembleDebug
-      - name: Prepare APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk JingWangIP-v0.1.0.apk
+      - run: gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease
+      - name: Prepare isolated debug APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk JingWangIP-Plus-v0.2.0-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: JingWangIP-debug-0.1.0
-          path: JingWangIP-v0.1.0.apk
-      - name: Publish APK
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "v0.1.0-build-${GITHUB_RUN_NUMBER}" JingWangIP-v0.1.0.apk --target "$GITHUB_SHA" --title "净网 IP v0.1.0 测试版" --notes "Debug APK; not a production signing key. Device testing pending." --prerelease
+          name: JingWangIP-Plus-v0.2.0-debug
+          path: |
+            JingWangIP-Plus-v0.2.0-debug.apk
+            app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: error

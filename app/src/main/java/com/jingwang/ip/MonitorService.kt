@@ -4,76 +4,191 @@ import android.app.*
 import android.content.*
 import android.net.*
 import android.os.*
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-class MonitorService : Service() {
-    private val handler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
-    private val prefs by lazy { getSharedPreferences("net",MODE_PRIVATE) }
-    private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
-    private val nm by lazy { getSystemService(NotificationManager::class.java) }
-    private var running = false; private var pending = false; private var continuous = false; private var alive = true; private var generation = 0
-    private val periodic = Runnable { request(false) }
-    private val changed = Runnable { if (continuous) request(false) }
-    private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = schedule()
-        override fun onLost(network: Network) = schedule()
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = schedule()
-        private fun schedule() { handler.post { if (continuous) { generation++; handler.removeCallbacks(changed); handler.postDelayed(changed,2000) } } }
+// Runtime flags belong to this process. A killed service must never leave a permanent "busy" flag.
+internal object Session {
+    var running = false
+    var monitoring = false
+    var status = ""
+    var summary = ""
+    var revision = 0L
+    var listener: (() -> Unit)? = null
+    fun update(text: String = "") {
+        status = text
+        listener?.invoke()
     }
+}
+
+class MonitorService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private val cm by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    @Volatile private var active = true
+    @Volatile private var epoch = 0
+    private var activeProbe: Probe? = null
+    private var stamp = ""
+    private var networkReady = false
+    private var vpnBefore = false
+    private var lastAlert = ""
+
+    private val periodic = Runnable { request(false) }
+    private val settle = Runnable { request(false) }
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = refresh()
+        override fun onLost(network: Network) = refresh()
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refresh()
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = refresh()
+        private fun refresh() { main.post { networkChanged() } }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        nm.createNotificationChannel(NotificationChannel("monitor","网络监控",NotificationManager.IMPORTANCE_LOW))
-        nm.createNotificationChannel(NotificationChannel("alert","网络异常",NotificationManager.IMPORTANCE_DEFAULT))
-        cm.registerDefaultNetworkCallback(callback)
+        notifications.createNotificationChannel(NotificationChannel("monitor","监控状态",NotificationManager.IMPORTANCE_LOW))
+        notifications.createNotificationChannel(NotificationChannel("alert","网络变化",NotificationManager.IMPORTANCE_DEFAULT))
     }
-    private fun notification(message: String, channel: String = "monitor"): Notification {
-        val open = PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val stop = PendingIntent.getService(this,1,Intent(this,MonitorService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_menu_info_details).setContentTitle("净网 IP").setContentText(message).setContentIntent(open).setOngoing(channel == "monitor").addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"停止监控",stop).build()).build()
+    private fun note(message: String, alert: Boolean = false): Notification {
+        val open = PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this,1,Intent(this,MonitorService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE)
+        val builder = Notification.Builder(this,if (alert) "alert" else "monitor")
+            .setSmallIcon(R.drawable.ic_status).setContentTitle("净网 IP+").setContentText(message)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open)
+            .setOnlyAlertOnce(!alert).setOngoing(!alert).setAutoCancel(alert)
+        if (!alert) builder.addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?,
+            if (Session.monitoring) "停止监控" else "取消检测",stop).build())
+        return builder.build()
+    }
+    private fun notifyUser(message: String, alert: Boolean = false) {
+        if (alert && lastAlert == message) return
+        if (alert) lastAlert = message
+        runCatching { notifications.notify(if (alert) 2 else 1,note(message,alert)) }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "stop") { stopSelf(); return START_NOT_STICKY }
-        if (!prefs.getBoolean("consent",false)) { stopSelf(); return START_NOT_STICKY }
-        continuous = intent?.action == "monitor" || continuous
-        startForeground(1,notification("正在检测网络…"))
-        prefs.edit().putBoolean("monitoring",continuous).apply()
-        request(intent?.action == "scan")
+        if (intent?.action == "stop" || !options.getBoolean("consent2",false)) {
+            shutdown()
+            return START_NOT_STICKY
+        }
+        val monitor = intent?.action == "monitor"
+        Session.monitoring = Session.monitoring || monitor
+        try {
+            startForeground(1,note("正在检查网络"))
+            if (!networkReady) {
+                val link = Link.read(this)
+                stamp = link.signature
+                vpnBefore = link.vpn == true
+                cm.registerDefaultNetworkCallback(callback)
+                networkReady = true
+            }
+            request(!monitor)
+        } catch (_: Exception) {
+            Session.summary = "启动失败，请检查系统通知与后台权限"
+            shutdown()
+        }
         return START_NOT_STICKY
     }
+    private fun networkChanged() {
+        if (!active || !networkReady) return
+        val link = Link.read(this)
+        if (stamp == link.signature) return
+        stamp = link.signature
+        if (Session.monitoring && vpnBefore && link.vpn != true) notifyUser("VPN 已断开或不再是本应用默认网络",true)
+        if (link.vpn == true && !vpnBefore) lastAlert = ""
+        vpnBefore = link.vpn == true
+        epoch++
+        activeProbe?.cancel()
+        activeProbe = null
+        main.removeCallbacks(periodic)
+        main.removeCallbacks(settle)
+        if (!Session.monitoring) {
+            Session.summary = "检测中网络已切换，请重新检测"
+            shutdown()
+            return
+        }
+        // An automatic rescan must respect the user's VPN-only preference.
+
+        Session.running = false
+        Session.update("等待网络稳定")
+        main.postDelayed(settle,2000L)
+    }
     private fun request(deep: Boolean) {
-        if (!alive) return
-        if (running) { pending = true; return }
-        running = true; handler.removeCallbacks(periodic)
-        prefs.edit().putBoolean("busy",true).apply()
-        val startGeneration = generation
+        if (!active || !options.getBoolean("consent2",false)) { shutdown(); return }
+        if (Session.running) return
+        main.removeCallbacks(periodic)
+        main.removeCallbacks(settle)
+        val link = Link.read(this)
+        if (Session.monitoring && !deep && options.getBoolean("vpnOnly",true) && link.vpn != true) {
+            val message = "等待 VPN 连接，已暂停联网"
+            notifyUser(message)
+            Session.update(message)
+            main.postDelayed(periodic,options.interval*60000L)
+            return
+        }
+        val token = ++epoch
+        val probe = Probe(this,link,deep)
+        activeProbe = probe
+        Session.running = true
+        Session.summary = ""
+        Session.update("检测出口与连接")
+        notifyUser("正在检测出口和网络状态")
         worker.execute {
-            val data = runCatching { Probe.scan(this,deep) }.getOrElse { JSONObject().put("time",System.currentTimeMillis()).put("error","检测失败，请重试") }
-            handler.post {
-                if (!alive) return@post
-                running = false
-                if (startGeneration != generation) { pending = true }
-                else {
-                    val previous = runCatching { JSONObject(prefs.getString("latest","{}").orEmpty()) }.getOrDefault(JSONObject())
-                    val history = runCatching { JSONArray(prefs.getString("history","[]").orEmpty()) }.getOrDefault(JSONArray())
-                    val next = JSONArray().put(data)
-                    for (i in 0 until minOf(history.length(),99)) next.put(history.get(i))
-                    prefs.edit().putString("latest",data.toString()).putString("history",next.toString()).putBoolean("busy",false).apply()
-                    val ip = data.optString("ip"); val old = previous.optString("ip")
-                    val alert = when { !data.optBoolean("stable") -> "网络变化或检测失败"; previous.optBoolean("vpn") && !data.optBoolean("vpn") -> "VPN 已断开或不再是应用默认网络"; ip.isBlank() -> "公网 IP 未测得"; old.isNotBlank() && old != ip -> "出口 IP 已变化"; else -> null }
-                    if (continuous && alert != null) nm.notify(2,notification(alert,"alert"))
-                    nm.notify(1,notification(if (ip.isBlank()) "IP 未测得" else "出口 IP：$ip"))
+            val output = try {
+                probe.run { message -> main.post { if (token == epoch && active) Session.update(message) } }
+            } catch (_: Exception) {
+                link.record().put("error","检测中断")
+            } finally { probe.cancel() }
+            if (Thread.currentThread().isInterrupted || token != epoch || !active) return@execute
+            val saved = runCatching {
+                val db = Ledger.get(this)
+                val previous = db.recent(1,validOnly=true).firstOrNull()
+                output.put("changed",Review.changed(previous,output))
+                output.put("matches",Review.matches(output,options.reference()).joinToString("、"))
+                if (token == epoch && active && options.getBoolean("consent2",false) && link.signature == Link.read(this).signature) {
+                    db.add(output)
+                    true
+                } else false
+            }.getOrDefault(false)
+            main.post {
+                if (!active || token != epoch) return@post
+                activeProbe = null
+                Session.running = false
+                if (saved) Session.revision++ else Session.summary = "网络变化或记录写入失败，请重试"
+                if (!Session.monitoring) { shutdown(); return@post }
+                val alert = when {
+                    !saved -> Session.summary
+                    !output.valid() -> Review.title(output)
+                    output.optBoolean("changed") -> "出口 IP 已变化"
+                    output.str("matches").contains("IP") -> "VPN 出口与直连参照重合"
+                    Review.abuse(output) || (Review.risk(output) ?: -1) >= 76 -> "IP 风险信号需复核"
+                    else -> ""
                 }
-                if (pending) { pending = false; request(false) }
-                else if (continuous) handler.postDelayed(periodic,5*60*1000L) else stopSelf()
+                if (alert.isNotEmpty()) notifyUser(alert,true) else lastAlert = ""
+                val message = "监控中 · 每 ${options.interval} 分钟 · ${if (saved) Review.title(output) else "请重试"}"
+                notifyUser(message)
+                Session.update()
+                main.postDelayed(periodic,options.interval*60000L)
             }
         }
     }
-    override fun onDestroy() {
-        alive = false; continuous = false; handler.removeCallbacksAndMessages(null); runCatching { cm.unregisterNetworkCallback(callback) }; worker.shutdownNow()
-        prefs.edit().putBoolean("monitoring",false).putBoolean("busy",false).apply(); stopForeground(STOP_FOREGROUND_REMOVE); super.onDestroy()
+    private fun shutdown(stop: Boolean = true) {
+        if (active) {
+            active = false
+            epoch++
+            main.removeCallbacksAndMessages(null)
+            activeProbe?.cancel()
+            activeProbe = null
+            if (networkReady) runCatching { cm.unregisterNetworkCallback(callback) }
+            networkReady = false
+            worker.shutdownNow()
+            Session.monitoring = false
+            Session.running = false
+            Session.update()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        if (stop) stopSelf()
     }
+    override fun onDestroy() { shutdown(stop = false); super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
 }

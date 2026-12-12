@@ -1,0 +1,18 @@
+<resources>
+    <style name="BaseNetTheme" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:windowBackground">#F3F6F7</item>
+        <item name="android:statusBarColor">#F3F6F7</item>
+        <item name="android:navigationBarColor">#112C34</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#006958</item>
+        <item name="colorPrimary">#006958</item>
+        <item name="colorPrimaryContainer">#C6F7E6</item>
+        <item name="colorSecondaryContainer">#D3F6EB</item>
+        <item name="colorOnSecondaryContainer">#006754</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">#122C33</item>
+        <item name="colorOnSurfaceVariant">#506368</item>
+    </style>
+    <style name="AppTheme" parent="BaseNetTheme"/>
+</resources>
