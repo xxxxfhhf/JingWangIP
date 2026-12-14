@@ -181,17 +181,17 @@ internal object Review {
             d.child("proxy").flag("compromised") == true || d.child("proxy").optLong("attacks") > 0)
     fun risk(d: JSONObject) = d.child("proxy").percent("risk")?.takeIf { d.valid() }
     fun reputation(d: JSONObject) = Score.reputation(d.child("abuse").percent("abuse"),d.child("ipapi").flag("abuser"))?.takeIf { d.valid() }
-    fun title(d: JSONObject): String = when {
-        d.length() == 0 -> "准备检测"
-        d.str("error").isNotBlank() -> d.str("error")
-        !d.valid() -> "未测得出口"
-        abuse(d) -> "发现风险信号"
-        d.str("matches").contains("IP") -> "出口需复核"
-        d.optBoolean("changed") -> "出口已变化"
-        (risk(d) ?: -1) >= 76 -> "风险较高"
-        (risk(d) ?: -1) >= 26 -> "建议复核"
-        risk(d) != null -> "风险较低"
-        reputation(d) != null -> "已获取信誉"
-        else -> "风险数据不足"
+    fun title(d: JSONObject) = Assessment(d).headline
+    // Record exactly which tests could be compared, without copying direct addresses into history.
+    fun compare(d: JSONObject, direct: JSONObject?) {
+        d.put("matches",matches(d,direct).joinToString("、"))
+        val available = direct?.takeIf { it.valid() && it.flag("vpn") == false }
+        d.put("hasReference",available != null)
+        if (available == null || !d.valid() || d.flag("vpn") != true) return
+        d.put("referenceAt",available.optLong("time"))
+        val fields = listOf("ipv4" to "IPv4", "ipv6" to "IPv6", "resolver" to "DNS")
+        d.put("compared",fields.mapNotNull { (k,name) ->
+            name.takeIf { available.str(k).isNotBlank() && d.str(k).isNotBlank() }
+        }.joinToString("、"))
     }
 }

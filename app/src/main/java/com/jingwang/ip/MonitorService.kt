@@ -144,7 +144,7 @@ class MonitorService : Service() {
                 val db = Ledger.get(this)
                 val previous = db.recent(1,validOnly=true).firstOrNull()
                 output.put("changed",Review.changed(previous,output))
-                output.put("matches",Review.matches(output,options.reference()).joinToString("、"))
+                Review.compare(output,options.reference())
                 if (token == epoch && active && options.getBoolean("consent2",false) && link.signature == Link.read(this).signature) {
                     db.add(output)
                     true
@@ -159,9 +159,9 @@ class MonitorService : Service() {
                 val alert = when {
                     !saved -> Session.summary
                     !output.valid() -> Review.title(output)
+                    output.str("matches").contains("IP") -> "出口与直连相同，请检查 VPN 分流"
+                    Review.abuse(output) || (Review.risk(output) ?: -1) >= 76 -> Assessment(output).integrity.title
                     output.optBoolean("changed") -> "出口 IP 已变化"
-                    output.str("matches").contains("IP") -> "VPN 出口与直连参照重合"
-                    Review.abuse(output) || (Review.risk(output) ?: -1) >= 76 -> "IP 风险信号需复核"
                     else -> ""
                 }
                 if (alert.isNotEmpty()) notifyUser(alert,true) else lastAlert = ""

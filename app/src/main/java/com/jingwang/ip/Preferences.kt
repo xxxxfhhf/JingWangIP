@@ -117,7 +117,7 @@ internal fun MainActivity.preferences(page:LinearLayout) = with(page) {
                 render()
             }.setNegativeButton("取消",null).show()
     } else privacy.datum("网络授权","未授权")
-    line("净网 IP+   ·   0.2.0",12,sub,top=23).gravity=Gravity.CENTER
+    line("净网 IP+   ·   0.2.1",12,sub,top=23).gravity=Gravity.CENTER
 }
 
 private fun MainActivity.keyDialog(name:String,key:String) {

@@ -42,7 +42,7 @@ class AnalysisTest {
         assertEquals(50,Review.risk(d))
         assertFalse(Review.abuse(d))
         assertNull(Review.reputation(d))
-        assertEquals("建议复核",Review.title(d))
+        assertEquals("带 VPN 标记",Review.title(d))
         assertNull(Review.risk(d.put("stable",false)))
     }
     @Test fun actualNestedRiskAndLocation() {

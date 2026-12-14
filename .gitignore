@@ -13,3 +13,14 @@ local.properties
 *.pk8
 *.apk
 *.idsig
+
+# Never check in signing backups, their extracted contents or the recovery code.
+IPPlus-Signing*.zip
+IPPlus-Recovery*.zip
+*signing*.p12
+*.pfx
+keypass
+recovery.txt
+*.key
+keystore.properties
+signing.properties

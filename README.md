@@ -1,17 +1,37 @@
-# 净网 IP+ 0.2.0
+# 净网 IP+ 0.2.1
 
 一键查看本应用当前公网出口、公开 IP 风险、线路质量和 5 个公开网页的响应。适用于 Android 8.0 及以上。无需 Root，不建立 VPN，不读取账号、浏览历史或第三方应用流量。
 
 ## 安装和升级
 
-旧测试包使用临时调试签名，包名为 `com.jingwang.ip`。保留它即可查看旧数据。新版包名为 `com.jingwang.ip.monitor`，独立安装，不会导入旧记录和密钥。请先停止旧版的后台监控，避免重复查询。配置分应用代理时，请确保把净网 IP+ 加入希望检测的线路。
+已经安装 0.2.0 的用户可以直接覆盖安装 0.2.1。两个版本的包名均为 `com.jingwang.ip.monitor`，签名证书一致。无需卸载，已有记录、配置和直连参照沿用。更新完成后按需重新开启监控。
+
+只有 0.1.0 测试包使用临时调试签名和包名 `com.jingwang.ip`。它可以保留用于查阅旧记录，净网 IP+ 不导入 0.1.0 的数据和密钥。请先停止 0.1.0 的后台监控，避免重复查询。配置分应用代理时，请确保把净网 IP+ 加入希望检测的线路。
 
 | 版本 | versionCode | 签名证书 SHA-256 |
 | --- | --- | --- |
 | 0.1.0 调试版 | 1 | `7799c7b5a3768cf22a238d1cc3d110c81746c401488ec90dae275d23cd89cf2d` |
 | 0.2.0 独立安装版 | 2 | `4bdf9e2c5ce3787632b35c2b170b134fc68d4192545e4cf208e847a71cebc682` |
+| 0.2.1 解读版 | 3 | `4bdf9e2c5ce3787632b35c2b170b134fc68d4192545e4cf208e847a71cebc682` |
 
 后续升级请保持新版应用 ID 和签名证书不变，递增 versionCode。签名别名为 `jingwangplus`。私钥、恢复码和业务密钥一律不得提交到 Git，仓库没有自动签名所需的私密材料。CI 的 debug 包有独立后缀 `.debug`，用于回归验证。
+
+## 先读懂本次检测
+
+首页提供四项独立结论，点任一项可直达对应诊断。0.2.0 保存的记录也能按新规则解读。旧记录无法证明当时哪些项目经过对照，因此只承认其中明确记录的重合项。
+
+| 项目 | 提示的依据 | 解读范围 |
+| --- | --- | --- |
+| IP 纯净度 | 异常活动、疑似被入侵、近期滥用、举报、来源风险与网络类型 | 衡量可查到的出口信誉，共享出口的历史通常无法归因到个人 |
+| 连接安全 | 本应用默认网络、TLS 握手、IPv4、IPv6 和解析器与直连参照的对照 | 报告重合、不同或无法对照。无法审计隧道实现、服务商日志或其他应用 |
+| 线路质量 | HTTPS 响应、相邻耗时波动、Ping 回包 | 1 秒和 200 毫秒是本地体验提示阈值，分别用于响应和波动，不改变信誉判断 |
+| 平台连通性 | HTTP 2xx、跳转、拒绝请求、限流、超时等 | 只测公开网页，不能从中推断账号可用性 |
+
+例如 [ProxyCheck v3](https://proxycheck.io/api/) 给 Hosting 类型的基础风险值为 33。只有该来源同时返回机房标记或 Hosting 类型时才提示与该基础值一致。分数本身无法判断归因，禁止换算成纯净百分比、被盗概率或封号概率。较高优先级的风险证据会单独显示。
+
+## 签名与仓库
+
+Git 只记录应用 ID、证书指纹和构建方法。禁止将私钥库、解锁口令、密钥编码或两个签名备份 ZIP 提交到任何分支。请将私钥库和口令分开离线保管。若将来要自动签名，可在受保护的发布环境中用 [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) 分别配置二进制密钥库的 Base64 值和密码，并限制凭据只允许经过审核的发布工作流读取。Base64 只是编码。当前 CI 不读取任何签名材料，保留离线签名。
 
 ## 怎么用
 
@@ -42,8 +62,8 @@ gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRel
 
 ```sh
 zipalign -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
-apksigner sign --ks "$JINGWANG_KEYSTORE" --ks-key-alias jingwangplus --out JingWangIP-Plus-v0.2.0.apk aligned.apk
-apksigner verify --verbose --print-certs JingWangIP-Plus-v0.2.0.apk
+apksigner sign --ks "$JINGWANG_KEYSTORE" --ks-key-alias jingwangplus --out JingWangIP-Plus-v0.2.1.apk aligned.apk
+apksigner verify --verbose --print-certs JingWangIP-Plus-v0.2.1.apk
 ```
 
 回归证据和已知限制见 [CHANGELOG.md](CHANGELOG.md)。

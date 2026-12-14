@@ -28,6 +28,7 @@ internal fun MainActivity.diagnostics(page:LinearLayout,d:JSONObject,archive:Boo
     val a=d.child("ipapi")
     val b=d.child("abuse")
     val r=Review.risk(d)
+    val report=Assessment(d)
     if (empty) {
         val intro=group(3)
         intro.line("还没有检测记录",18,ink,true,12)
@@ -38,17 +39,48 @@ internal fun MainActivity.diagnostics(page:LinearLayout,d:JSONObject,archive:Boo
         },top=13)
         intro.line("",4)
     } else {
-        val heading=group(3)
-        heading.line(Review.title(d),21,d.level(),true,10)
-        heading.line(stamp(d.optLong("time"),true)+"  ·  "+if(d.optBoolean("manual"))"手动检测" else "自动监控",13,sub,top=5)
-        heading.datum("检测网络",d.str("kind","未知"))
-        heading.separator()
-        heading.datum("风险分",r?.let { "$it / 100" } ?: "数据不足",d.level())
-        heading.datum("本地信誉",d.reputationLine() ?: "数据不足")
-        heading.note("风险分来自 ProxyCheck，越低越好，VPN 和机房类型会影响分数。0–25 为较低，26–75 建议复核，76 以上较高。",2)
-        heading.note("本地信誉越高越好。按 60% 的反向滥用置信度和 40% 的无滥用标记计算，两项缺一不评分。",7)
-        heading.line("",5)
+        val overview=group(3)
+        overview.line(if(archive) "当时的检测结果" else "最近一次检测",17,ink,true,9)
+        overview.line(stamp(d.optLong("time"),true)+"  ·  "+if(d.optBoolean("manual"))"手动检测" else "自动监控",13,sub,top=4)
+        overview.datum("检测网络",d.str("kind","未知"))
+        if(!d.valid()) overview.line(report.headline,14,gold,true,4)
         if(!archive && !Session.running) place(action("重新检测",R.drawable.ic_scan) { navigate(0);runTest(false) },top=10)
+        heading("IP 纯净度")
+        getChildAt(childCount-1).tag="integrity"
+        val ip=group(10)
+        ip.line(report.integrity.title,18,report.integrity.tone.color(),true,9)
+        ip.datum("IP 风险分",r?.let { "$it / 100 · 越低越好" } ?: "数据不足")
+        ip.line(report.scoreExplanation,14,ink,top=4)
+        ip.note("风险分来自 ProxyCheck，不能换算成纯净度百分比或封号概率。")
+        ip.line(report.abuseNote,14,report.integrity.tone.color(),true,10)
+        ip.note(report.integrity.next)
+        ip.line("",5)
+        heading("连接安全")
+        getChildAt(childCount-1).tag="safety"
+        val security=group(10)
+        security.line(report.protection.title,18,report.protection.tone.color(),true,10)
+        security.line(report.protection.explanation,14,ink,top=5)
+        security.note(report.protection.next)
+        if(d.flag("vpn")==true && d.valid()) {
+            if(d.optLong("referenceAt")>0) security.datum("参照时间",stamp(d.optLong("referenceAt")))
+            for (name in listOf("IPv4","IPv6","DNS")) {
+                val result=report.comparison(name)
+                security.datum(name,result,when(result) {
+                    "与直连相同" -> if(name=="DNS") gold else red
+                    "与直连不同" -> teal
+                    else -> sub
+                })
+            }
+        }
+        if (d.valid() && d.flag("vpn")==true && d.flag("hasReference")!=true &&
+            d.str("resolver").isBlank() && d.str("matches").isBlank()) {
+            security.note("可先停止监控，在确认直连时手动检测并保存参照。重新连上 VPN 后点重新检测。")
+        }
+        security.note("这里只检查本应用的网络路径。无法确认 VPN 服务商是否记录流量、隧道加密强度或其他应用的线路。")
+        if(!archive && d.valid() && d.flag("vpn")==false) {
+            security.place(action("保存本次直连参照",R.drawable.ic_route) { saveDirect(d) },top=12)
+        }
+        security.line("",5)
         heading("公网出口")
         val exit=group(10)
         fun addIp(label:String,key:String,state:String) {
@@ -73,8 +105,9 @@ internal fun MainActivity.diagnostics(page:LinearLayout,d:JSONObject,archive:Boo
         })
         if (d.optBoolean("changed")) note("与上次有效记录相比，至少一个同协议出口发生变化。")
         heading("风险依据")
-    getChildAt(childCount-1).tag="risks"
+        getChildAt(childCount-1).tag="risks"
         val flags=group(10)
+        flags.datum("双源信誉",d.reputationLine() ?: "数据不足")
         flags.datum("近期滥用",a.yesNo("abuser"),if(a.flag("abuser")==true)red else ink)
         flags.datum("滥用置信度",b.percent("abuse")?.let { "$it / 100" } ?: "未知")
         flags.datum("90 天举报",b.number("reports")?.let { "$it 次" } ?: "未知")
@@ -86,6 +119,7 @@ internal fun MainActivity.diagnostics(page:LinearLayout,d:JSONObject,archive:Boo
         flags.datum("机房标记",p.yesNo("hosting",a,"datacenter"))
         flags.datum("代理标记",p.yesNo("proxy",a))
         flags.datum("Tor 标记",p.yesNo("tor",a))
+        note("双源信誉越高越好。以反向滥用置信度占 60%、未被标记滥用占 40% 估算，两项缺一不评分。")
         note("异常活动取自 ProxyCheck 的 IP 历史汇总，举报来自 AbuseIPDB。共享地址的记录无法归因到某个人。VPN 标记与手机的连接状态是两项独立信息。")
         heading("数据来源",if(archive)"" else "配置密钥",if(archive) null else ({navigate(3)}))
         val sources=group(10)
@@ -106,33 +140,33 @@ internal fun MainActivity.diagnostics(page:LinearLayout,d:JSONObject,archive:Boo
     net.datum("系统 DNS",if(hidden)"已隐藏" else raw.str("dns","未知"))
     net.datum("私人 DNS",if(hidden)"已隐藏" else raw.str("privateDns","不可见"))
     if (empty) return@with
-    net.datum("解析器出口",address(raw.str("resolver")))
+    net.datum("解析器出口",address(raw.str("resolver"),report.dnsState))
     val matched=d.str("matches")
     if (matched.isNotBlank()) net.datum("直连参照重合",matched,gold)
     note("解析器出口由系统 DNS 查询 Akamai 取得，可能受到缓存和共享解析器影响。IPv6 可达或 DNS 重合都不能单独证明泄漏。")
-    if(!archive && d.valid() && d.flag("vpn")==false) {
-        place(action("将此次结果设为直连参照",R.drawable.ic_route) { saveDirect(d) },top=12)
-    } else if (!archive && options.reference()==null) {
-        note("需要对比时，可在你确认处于直连的情况下手动检测一次，并保存参照。应用不会替你关闭 VPN。")
-    }
     heading("线路质量")
     getChildAt(childCount-1).tag="quality"
     val quality=group(10)
-    quality.datum("响应中位数",d.metric("latency"))
-    quality.datum("响应波动",d.metric("jitter"))
+    quality.line(report.performance.title,18,report.performance.tone.color(),true,8)
+    quality.line(report.performance.explanation,14,ink,top=4)
+    quality.note(report.performance.next)
+    quality.datum(if(d.optBoolean("manual")) "响应中位数" else "单次响应",d.metric("latency"))
+    quality.datum("响应波动",d.jitterLabel())
     val times=d.child("quality").optJSONArray("samples")
     if (times!=null && times.length()>0) quality.datum("HTTPS 采样",(0 until times.length()).joinToString(" / ") {
         val v=times.optLong(it,-1)
         if(v<0)"—" else "$v"
     }+" ms")
-    quality.datum("丢包率",d.loss())
+    quality.datum("丢包率",d.lossLabel())
     val icmp=d.child("icmp")
     if(icmp.has("sent")) quality.datum("Ping 回包","${icmp.optInt("received")} / ${icmp.optInt("sent")}")
+    note("本地提示标准为出口查询耗时达到 1 秒提示偏慢，相邻响应平均波动达到 200 毫秒提示波动较大。两项都不影响 IP 信誉。")
     note(if(d.str("ipSource").contains("备用")) "使用备用出口查询，只测一次响应，无法计算波动。" else if(d.optBoolean("manual")) "波动取相邻有效 HTTPS 响应耗时差的平均值。丢包率来自 4 次独立 Ping，完全无回包可能是网络禁用了 ICMP。" else "自动监控只测一次 HTTPS 响应。手动检测可查看波动和 Ping 丢包率。")
     heading("平台连通性")
     getChildAt(childCount-1).tag="connection"
     val t=d.child("checks")
     if(t.length()==0) note("本次未检测公开网页。") else {
+        note(report.siteSummary+"。"+report.siteNote+"。")
         val cards=group(10)
         sites.keys.forEachIndexed { i,name ->
             val report=t.child(name)

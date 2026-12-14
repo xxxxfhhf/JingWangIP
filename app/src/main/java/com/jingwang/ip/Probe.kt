@@ -97,7 +97,7 @@ internal class Probe(private val ctx: Context, private val link: Link, private v
             c.readTimeout = 3600
             c.instanceFollowRedirects = false
             c.useCaches = false
-            c.setRequestProperty("User-Agent","JingWangIP/0.2 (Android; network diagnostics)")
+            c.setRequestProperty("User-Agent","JingWangIP/0.2.1 (Android; network diagnostics)")
             headers.forEach { (k,v) -> c.setRequestProperty(k,v) }
             if (!allowed()) return HttpResult(0,error="已停止")
             val code = c.responseCode
@@ -171,6 +171,9 @@ internal class Probe(private val ctx: Context, private val link: Link, private v
 
     fun run(stage: (String) -> Unit): JSONObject {
         val out = link.record().put("manual",deep)
+            .put("dnsEnabled",prefs.getBoolean("dnsProbe",true))
+            .put("pingEnabled",prefs.getBoolean("ping",true))
+            .put("sitesEnabled",prefs.getBoolean("sites",true))
         if (link.network == null) return out.put("error","当前无网络")
         val until = SystemClock.elapsedRealtime()+14500
         val first = until-7000
@@ -180,7 +183,21 @@ internal class Probe(private val ctx: Context, private val link: Link, private v
         val v6 = "https://api6.ipify.org"
         val a = async { get(v4) }
         val b = async { get(v6) }
-        val dns = async { resolver() }
+        val dnsEnabled = out.optBoolean("dnsEnabled")
+        val dns = async {
+            try {
+                val address = resolver()
+                address to when {
+                    !dnsEnabled -> "采样已关闭"
+                    address.isBlank() -> "未返回公网解析器地址"
+                    else -> "已采样"
+                }
+            } catch (_: UnknownHostException) {
+                "" to "域名解析失败"
+            } catch (_: Exception) {
+                "" to "采样未完成"
+            }
+        }
         val pingJob = async { icmp() }
         val checkJobs = if (prefs.getBoolean("sites",true))
             sites.mapValues { (_,host) -> async { get("https://$host/",read=false) } } else emptyMap()
@@ -217,7 +234,9 @@ internal class Probe(private val ctx: Context, private val link: Link, private v
         } else null
         val checks = JSONObject()
         checkJobs.forEach { (name,f) -> checks.put(name,await(f,until,timeout).summary()) }
-        out.put("checks",checks).put("resolver",await(dns,until,"")).put("icmp",await(pingJob,until,JSONObject()))
+        val (resolverIp, resolverState) = await(dns,until,"" to "采样超时")
+        out.put("checks",checks).put("resolver",resolverIp).put("resolverState",resolverState)
+            .put("icmp",await(pingJob,until,JSONObject()))
         val extra = more?.let { await(it,until,listOf(null to -1L,null to -1L)) }.orEmpty()
         val samples = if (ip != null) listOf(backup?.ms ?: (if (ip4 != null) r4.ms else r6.ms)) + extra.map { if (it.first == ip) it.second else -1L } else emptyList()
         out.put("quality",Quality.samples(samples))
